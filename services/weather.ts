@@ -17,8 +17,8 @@ export const fetchWeather = async (lat: number, lon: number): Promise<WeatherDat
       conditionCode: data.current_weather.weathercode,
       isDay: data.current_weather.is_day === 1
     };
-  } catch (error) {
-    console.error("Failed to fetch weather", error);
+  } catch (error: any) {
+    console.error("Failed to fetch weather", error?.message || "Unknown error");
     // Return a default fallback
     return {
       temperature: 20,

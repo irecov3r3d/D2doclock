@@ -71,8 +71,8 @@ export const generateMusicalPrompt = async (
     });
 
     return response.text || "An uplifting orchestral theme. Lyrics: Time to focus, time to do your task.";
-  } catch (error) {
-    console.error("Text generation failed:", error);
+  } catch (error: any) {
+    console.error("Text generation failed:", error?.message || "Unknown error");
     return "A gentle, rising ambient electronic track. Lyrics: Time to focus, time to do your task.";
   }
 };
@@ -84,12 +84,7 @@ export const generateMusicalPrompt = async (
  */
 export const generateSong = async (prompt: string, onProgress?: (msg: string) => void): Promise<SongResult> => {
   // ── Diagnostics ──
-  const apiKey = process.env.GEMINI_API_KEY;
-  const keyPreview = apiKey 
-    ? `${apiKey.substring(0, 6)}...${apiKey.substring(apiKey.length - 4)} (${apiKey.length} chars)` 
-    : "⚠️ MISSING / UNDEFINED";
   console.log(`[GenAI] ── Song Generation Start ──`);
-  console.log(`[GenAI] API Key: ${keyPreview}`);
   console.log(`[GenAI] Primary Model: ${MODEL_ID_FULL}`);
   console.log(`[GenAI] Fallback Model: ${MODEL_TTS}`);
   console.log(`[GenAI] Prompt (first 200 chars): ${prompt.substring(0, 200)}`);
@@ -180,7 +175,6 @@ export const generateSong = async (prompt: string, onProgress?: (msg: string) =>
       console.error(`[GenAI]   Status:    ${apiStatus}`);
       console.error(`[GenAI]   Message:   ${apiMessage}`);
       console.error(`[GenAI]   Model:     ${MODEL_ID_FULL}`);
-      console.error(`[GenAI]   Full error:`, error);
 
       const isOverloaded = rawMessage.includes("503") || 
                            rawMessage.includes("UNAVAILABLE") || 
@@ -262,8 +256,7 @@ export const generateSong = async (prompt: string, onProgress?: (msg: string) =>
 
   } catch (ttsError: any) {
     console.error(`[GenAI] ❌ TTS Fallback also failed:`);
-    console.error(`[GenAI]   Error: ${ttsError?.message || ttsError}`);
-    console.error(`[GenAI]   Full:`, ttsError);
+    console.error(`[GenAI]   Error: ${ttsError?.message || "Unknown error"}`);
     throw ttsError;
   }
 };

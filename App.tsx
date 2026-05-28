@@ -121,7 +121,7 @@ const App: React.FC = () => {
         status: 'playing'
       }));
     } catch (err: any) {
-      console.error(err);
+      console.error("Failed to generate and play task audio", err?.message || "Unknown error");
       setState(prev => ({ ...prev, status: 'error' }));
     }
   };
@@ -129,7 +129,7 @@ const App: React.FC = () => {
   useEffect(() => {
     if (state.status === 'playing' && audioRef.current && state.audioSrc) {
       audioRef.current.src = state.audioSrc;
-      audioRef.current.play().catch(console.error);
+      audioRef.current.play().catch((err: any) => console.error("Failed to play audio", err?.message || "Unknown error"));
     }
   }, [state.status, state.audioSrc]);
 
