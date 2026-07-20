@@ -1,33 +1,53 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Clock } from './components/Clock';
 import { Visualizer } from './components/Visualizer';
 import { AppState, Task } from './types';
-import { fetchWeather } from './services/weather';
-import { generateMusicalPrompt, generateSong } from './services/genai';
-import { Power, Play, Loader2, Signal, MapPin } from 'lucide-react';
+import { synth } from './services/sound';
+import { Power, Play, Bell, RefreshCw, Trash2, Plus } from 'lucide-react';
 
 const App: React.FC = () => {
   const [state, setState] = useState<AppState>({
-    tasks: [],
-    location: null,
-    weather: null,
+    tasks: [
+      { id: '1', title: 'Morning Exercise', time: '08:00', isRecurring: true, style: 'pop', isCompleted: false },
+      { id: '2', title: 'Review Code', time: '14:00', isRecurring: false, style: 'electronic', isCompleted: false },
+    ],
     status: 'idle',
+    activeReminderTask: null,
+    notificationsEnabled: 'Notification' in window && Notification.permission === 'granted',
     errorMessage: null,
-    audioSrc: null,
-    lyrics: '',
     logs: []
   });
 
-  const [newTask, setNewTask] = useState({ title: '', time: '07:00', style: 'pop' as const });
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const [newTask, setNewTask] = useState({ title: '', time: '07:00', style: 'pop' as const, isRecurring: false });
+
+  // Initialize notification permission check on mount
+  useEffect(() => {
+    if ('Notification' in window) {
+      setState(prev => ({ ...prev, notificationsEnabled: Notification.permission === 'granted' }));
+    }
+  }, []);
+
+  const requestNotificationPermission = async () => {
+    if ('Notification' in window) {
+      const permission = await Notification.requestPermission();
+      setState(prev => ({ ...prev, notificationsEnabled: permission === 'granted' }));
+    }
+  };
 
   const addTask = () => {
     if (!newTask.title) return;
     setState(prev => ({
       ...prev,
-      tasks: [...prev.tasks, { ...newTask, id: Date.now().toString(), isRecurring: false, isCompleted: false }]
+      tasks: [...prev.tasks, {
+        id: Date.now().toString(),
+        title: newTask.title,
+        time: newTask.time,
+        style: newTask.style,
+        isRecurring: newTask.isRecurring,
+        isCompleted: false
+      }]
     }));
-    setNewTask({ title: '', time: '07:00', style: 'pop' });
+    setNewTask({ title: '', time: '07:00', style: 'pop', isRecurring: false });
   };
 
   const toggleTask = (id: string) => {
@@ -37,25 +57,49 @@ const App: React.FC = () => {
     }));
   };
 
+  const toggleRecurring = (id: string) => {
+    setState(prev => ({
+      ...prev,
+      tasks: prev.tasks.map(t => t.id === id ? { ...t, isRecurring: !t.isRecurring } : t)
+    }));
+  };
+
   const deleteTask = (id: string) => {
     setState(prev => ({
       ...prev,
       tasks: prev.tasks.filter(t => t.id !== id)
     }));
   };
-  useEffect(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          const { latitude, longitude } = position.coords;
-          setState(prev => ({ ...prev, location: `${latitude.toFixed(2)}, ${longitude.toFixed(2)}` })); 
-          const weather = await fetchWeather(latitude, longitude);
-          setState(prev => ({ ...prev, weather }));
-        },
-        () => setState(prev => ({ ...prev, location: "Not Found" }))
-      );
+
+  const triggerReminder = (task: Task) => {
+    synth.play(task.style);
+
+    // Browser Notification
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification(`Task Reminder: ${task.title}`, {
+        body: `Scheduled at ${task.time} (${task.style.toUpperCase()} style)`,
+        requireInteraction: true
+      });
     }
-  }, []);
+
+    setState(prev => ({
+      ...prev,
+      status: 'notifying',
+      activeReminderTask: task,
+      tasks: !task.isRecurring
+        ? prev.tasks.map(t => t.id === task.id ? { ...t, isCompleted: true } : t)
+        : prev.tasks
+    }));
+  };
+
+  const dismissReminder = () => {
+    synth.stop();
+    setState(prev => ({
+      ...prev,
+      status: 'idle',
+      activeReminderTask: null
+    }));
+  };
 
   // Alarm Check
   useEffect(() => {
@@ -76,62 +120,12 @@ const App: React.FC = () => {
           ...prev,
           tasks: prev.tasks.map(t => t.id === taskToTrigger.id ? { ...t, lastTriggered: currentTime } : t)
         }));
-        handleGenerateAndPlay(taskToTrigger);
+        triggerReminder(taskToTrigger);
       }
     };
     const interval = setInterval(checkAlarm, 1000);
     return () => clearInterval(interval);
   }, [state.tasks, state.status]);
-
-  const handleGenerateAndPlay = async (task: Task) => {
-    // Check for API key first
-    if ((window as any).aistudio?.hasSelectedApiKey) {
-      const hasKey = await (window as any).aistudio.hasSelectedApiKey();
-      if (!hasKey) {
-        if ((window as any).aistudio?.openSelectKey) {
-          await (window as any).aistudio.openSelectKey();
-          // Assume success after triggering the modal to mitigate race condition
-        } else {
-          setState(prev => ({ ...prev, status: 'error', errorMessage: 'API Key required' }));
-          return;
-        }
-      }
-    }
-
-    setState(prev => ({ ...prev, status: 'generating_prompt' }));
-    try {
-      const musicPrompt = await generateMusicalPrompt(
-        state.weather, 
-        state.location, 
-        [task], 
-        new Date(),
-      );
-      setState(prev => ({ ...prev, status: 'generating_music' }));
-      const result = await generateSong(musicPrompt);
-      const blob = await (await fetch(`data:${result.mimeType};base64,${result.audioBase64}`)).blob();
-      const audioUrl = URL.createObjectURL(blob);
-      
-      setState(prev => ({
-        ...prev,
-        tasks: !task.isRecurring 
-          ? prev.tasks.map(t => t.id === task.id ? { ...t, isCompleted: true } : t)
-          : prev.tasks,
-        audioSrc: audioUrl,
-        lyrics: result.lyrics,
-        status: 'playing'
-      }));
-    } catch (err: any) {
-      console.error(err);
-      setState(prev => ({ ...prev, status: 'error' }));
-    }
-  };
-
-  useEffect(() => {
-    if (state.status === 'playing' && audioRef.current && state.audioSrc) {
-      audioRef.current.src = state.audioSrc;
-      audioRef.current.play().catch(console.error);
-    }
-  }, [state.status, state.audioSrc]);
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 md:p-8 overflow-hidden select-none">
@@ -144,7 +138,7 @@ const App: React.FC = () => {
              <div className="absolute inset-0 bg-speaker-grille bg-[length:8px_8px] opacity-80 rounded-lg shadow-inset-screen border border-black"></div>
              {/* Badge */}
              <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[85%] bg-black/80 border border-white/20 py-1.5 rounded text-[7px] lg:text-[9px] font-mono text-radio-dim uppercase tracking-wider text-center z-20 leading-tight">
-                MODEL:<br/>LYRIA 3 PRO
+                SYSTEM:<br/>TASK MASTER
              </div>
          </div>
 
@@ -159,48 +153,44 @@ const App: React.FC = () => {
                 <div className="flex flex-col sm:flex-row justify-between items-start gap-4 sm:gap-0 mb-4 relative z-10">
                     <div className="flex flex-col w-full sm:w-auto overflow-hidden">
                         <span className="text-radio-lit text-xs font-mono uppercase tracking-widest opacity-80 flex items-center gap-2 w-full">
-                             <MapPin className="w-3 h-3 flex-shrink-0" /> 
-                             {state.location ? (
-                               <span className="font-digital tracking-widest truncate">{state.location}</span>
-                             ) : "ACQUIRING COORDS..."}
+                             <Bell className="w-3.5 h-3.5 flex-shrink-0 text-radio-lit" />
+                             <span className="font-digital tracking-widest truncate">
+                               {state.notificationsEnabled ? "NOTIFICATIONS: ACTIVE" : "NOTIFICATIONS: SYSTEM OFF"}
+                             </span>
                         </span>
                         <div className="flex items-center gap-2 mt-1">
                              <span className="font-digital text-lg text-radio-lit led-text-shadow">
-                               {state.weather ? state.weather.temperature : "--"}°C
+                               {state.tasks.filter(t => !t.isCompleted).length} PENDING
                              </span>
                         </div>
                     </div>
                     <div className="flex flex-row sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto gap-2">
                         <div className="text-radio-lit text-xs font-mono border border-radio-lit/30 px-2 py-0.5 rounded shadow-[0_0_5px_rgba(255,51,51,0.3)] uppercase tracking-widest">
-                            {state.status === 'idle' ? 'System Ready' : state.status.replace('_', ' ')}
+                            {state.status === 'idle' ? 'System Ready' : 'Reminder Triggered'}
                         </div>
                         <button 
-                            onClick={async () => {
-                                if ((window as any).aistudio?.openSelectKey) {
-                                    await (window as any).aistudio.openSelectKey();
-                                }
-                            }}
+                            onClick={requestNotificationPermission}
                             className="text-[10px] font-mono text-gray-400 hover:text-white border border-gray-600 px-2 py-0.5 rounded uppercase tracking-widest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-radio-lit"
-                            aria-label="Select API Key"
+                            aria-label="Request Notification Permissions"
                         >
-                            API KEY
+                            ALLOW ALERTS
                         </button>
                     </div>
                 </div>
 
                 <div className="flex-grow flex flex-col justify-center">
-                    <Clock className="mb-6" isAlarmActive={state.isAlarmActive} />
+                    <Clock className="mb-6" isAlarmActive={state.status === 'notifying'} />
                     
                     {/* Visualizer Container - always rendered but fades out */}
                     <div className="h-24">
-                        <Visualizer isActive={state.status === 'playing'} status={state.status} />
+                        <Visualizer isActive={state.status === 'notifying'} status={state.status === 'notifying' ? 'playing' : 'idle'} />
                     </div>
 
-                    {/* Lyrics Display */}
-                    {state.lyrics && state.status === 'playing' && (
+                    {/* Active Task Reminder Description */}
+                    {state.activeReminderTask && state.status === 'notifying' && (
                       <div className="mt-3 max-h-20 overflow-y-auto scrollbar-thin scrollbar-thumb-amber-900 scrollbar-track-transparent">
-                        <p className="text-radio-lit/70 text-xs font-mono text-center whitespace-pre-wrap leading-relaxed">
-                          {state.lyrics}
+                        <p className="text-radio-lit text-sm font-mono text-center whitespace-pre-wrap leading-relaxed animate-pulse">
+                          🔔 REMINDER: {state.activeReminderTask.title} ({state.activeReminderTask.style.toUpperCase()})
                         </p>
                       </div>
                     )}
@@ -213,24 +203,86 @@ const App: React.FC = () => {
                 <div className="bg-neutral-800 rounded border border-white/10 p-2 shadow-inner h-40 overflow-y-auto scrollbar-thin scrollbar-thumb-yellow-900 scrollbar-track-transparent">
                     {state.tasks.map(task => (
                         <div key={task.id} className="flex items-center gap-2 p-1 border-b border-white/5">
-                            <input type="checkbox" checked={task.isCompleted} onChange={() => toggleTask(task.id)} />
-                            <span className={`flex-grow font-mono text-sm ${task.isCompleted ? 'line-through text-gray-500' : 'text-amber-300'}`}>{task.time} - {task.title} ({task.style})</span>
-                            <button onClick={() => handleGenerateAndPlay(task)} className="text-green-500 text-xs">Play</button>
-                            <button onClick={() => deleteTask(task.id)} className="text-red-500 text-xs">X</button>
+                            <input
+                              type="checkbox"
+                              checked={task.isCompleted}
+                              onChange={() => toggleTask(task.id)}
+                              className="accent-radio-lit"
+                            />
+                            <span className={`flex-grow font-mono text-sm ${task.isCompleted ? 'line-through text-gray-500' : 'text-amber-300'}`}>
+                              {task.time} - {task.title} ({task.style})
+                            </span>
+
+                            <button
+                              onClick={() => toggleRecurring(task.id)}
+                              className="text-xs px-1 py-0.5 border border-white/10 rounded font-mono hover:bg-neutral-700 transition-colors flex items-center gap-1"
+                              title="Toggle recurrence"
+                            >
+                              <RefreshCw className={`w-3 h-3 ${task.isRecurring ? 'text-green-400' : 'text-gray-400'}`} />
+                              <span className={task.isRecurring ? 'text-green-400' : 'text-gray-400'}>
+                                {task.isRecurring ? 'Recur' : 'Once'}
+                              </span>
+                            </button>
+
+                            <button
+                              onClick={() => triggerReminder(task)}
+                              className="text-green-500 text-xs px-2 py-0.5 border border-green-500/30 rounded font-mono hover:bg-green-500/10 transition-colors"
+                            >
+                              Test
+                            </button>
+
+                            <button
+                              onClick={() => deleteTask(task.id)}
+                              className="text-red-500 text-xs p-1 hover:bg-red-500/10 rounded transition-colors"
+                              aria-label="Delete task"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                         </div>
                     ))}
                 </div>
-                <div className="flex gap-2">
-                    <input type="text" value={newTask.title} onChange={(e) => setNewTask(prev => ({ ...prev, title: e.target.value }))} placeholder="Task title..." className="flex-grow bg-neutral-700 text-white p-1 rounded" />
-                    <input type="time" value={newTask.time} onChange={(e) => setNewTask(prev => ({ ...prev, time: e.target.value }))} className="bg-neutral-700 text-white p-1 rounded" />
-                    <select value={newTask.style} onChange={(e) => setNewTask(prev => ({ ...prev, style: e.target.value as any }))} className="bg-neutral-700 text-white p-1 rounded">
-                        <option value="pop">Pop</option>
-                        <option value="rock">Rock</option>
-                        <option value="classical">Classical</option>
-                        <option value="electronic">Electronic</option>
-                        <option value="jazz">Jazz</option>
-                    </select>
-                    <button onClick={addTask} className="bg-radio-lit text-white p-1 rounded">Add</button>
+                <div className="flex flex-col sm:flex-row gap-2 mt-1">
+                    <input
+                      type="text"
+                      value={newTask.title}
+                      onChange={(e) => setNewTask(prev => ({ ...prev, title: e.target.value }))}
+                      placeholder="Task title..."
+                      className="flex-grow bg-neutral-700 text-white p-1.5 rounded font-mono text-sm focus:outline-none focus:ring-1 focus:ring-radio-lit"
+                    />
+                    <div className="flex gap-2">
+                        <input
+                          type="time"
+                          value={newTask.time}
+                          onChange={(e) => setNewTask(prev => ({ ...prev, time: e.target.value }))}
+                          className="bg-neutral-700 text-white p-1.5 rounded font-mono text-sm focus:outline-none focus:ring-1 focus:ring-radio-lit"
+                        />
+                        <select
+                          value={newTask.style}
+                          onChange={(e) => setNewTask(prev => ({ ...prev, style: e.target.value as any }))}
+                          className="bg-neutral-700 text-white p-1.5 rounded font-mono text-sm focus:outline-none focus:ring-1 focus:ring-radio-lit"
+                        >
+                            <option value="pop">Pop Synth</option>
+                            <option value="rock">Rock Beat</option>
+                            <option value="classical">Classical Chord</option>
+                            <option value="electronic">Elec Pulse</option>
+                            <option value="jazz">Jazz Major7</option>
+                        </select>
+                        <label className="flex items-center gap-1.5 bg-neutral-700 px-2 rounded cursor-pointer select-none border border-white/5 hover:bg-neutral-600 transition-colors">
+                            <input
+                              type="checkbox"
+                              checked={newTask.isRecurring}
+                              onChange={(e) => setNewTask(prev => ({ ...prev, isRecurring: e.target.checked }))}
+                              className="accent-radio-lit"
+                            />
+                            <span className="text-xs font-mono text-gray-300 font-bold">Recur</span>
+                        </label>
+                        <button
+                          onClick={addTask}
+                          className="bg-radio-lit hover:bg-red-600 active:translate-y-[1px] transition-all text-white px-3 py-1.5 rounded font-mono text-sm flex items-center gap-1"
+                        >
+                          <Plus className="w-4 h-4" /> Add
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -240,27 +292,21 @@ const App: React.FC = () => {
                 {/* Big Action Button */}
                 <button
                    onClick={() => {
-                     if (state.status === 'playing') {
-                        audioRef.current?.pause();
-                        setState(prev => ({ ...prev, status: 'idle' }));
-                     } else if (state.status === 'idle') {
-                        // Just a placeholder for now, as handleGenerateAndPlay needs a task
-                        console.log("No task selected");
+                     if (state.status === 'notifying') {
+                        dismissReminder();
                      }
                    }}
-                   disabled={state.status !== 'idle' && state.status !== 'playing'}
-                   className={`col-span-1 sm:col-span-4 rounded shadow-btn active:shadow-btn-pressed active:translate-y-[2px] transition-all flex flex-col items-center justify-center p-2 border-t border-white/5 bg-neutral-700 hover:bg-neutral-600 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-radio-lit focus-visible:ring-inset`}
-                   aria-label={state.status === 'playing' ? 'Stop' : 'Generate'}
+                   disabled={state.status !== 'notifying'}
+                   className={`col-span-1 sm:col-span-4 rounded shadow-btn active:shadow-btn-pressed active:translate-y-[2px] transition-all flex flex-col items-center justify-center p-3 border-t border-white/5 bg-neutral-700 hover:bg-neutral-600 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-radio-lit focus-visible:ring-inset`}
+                   aria-label={state.status === 'notifying' ? 'Dismiss' : 'System Ready'}
                 >
-                   {state.status === 'playing' ? (
-                      <Power className="w-5 h-5 text-red-500 mb-1 drop-shadow-[0_0_3px_rgba(239,68,68,0.5)]" />
-                   ) : state.status !== 'idle' ? (
-                      <Loader2 className="w-5 h-5 text-yellow-500 animate-spin mb-1" />
+                   {state.status === 'notifying' ? (
+                      <Power className="w-5 h-5 text-red-500 mb-1 animate-pulse drop-shadow-[0_0_3px_rgba(239,68,68,0.5)]" />
                    ) : (
                       <Play className="w-5 h-5 text-green-500 mb-1 drop-shadow-[0_0_3px_rgba(34,197,94,0.5)]" />
                    )}
-                   <span className="text-[8px] font-bold text-gray-300 uppercase">
-                      {state.status === 'playing' ? 'STOP' : 'GENERATE'}
+                   <span className="text-[10px] font-bold text-gray-300 uppercase tracking-widest">
+                      {state.status === 'notifying' ? 'DISMISS ALARM' : 'ALARM SYSTEM ACTIVE'}
                    </span>
                 </button>
             </div>
@@ -268,20 +314,6 @@ const App: React.FC = () => {
          </div>
 
       </div>
-
-      <audio ref={audioRef} className="hidden" onEnded={() => setState(prev => ({...prev, status: 'idle'}))} />
-
-      {/* Subtle Weather Attribution */}
-      {state.weather && (
-        <a 
-          href="https://open-meteo.com/" 
-          target="_blank" 
-          rel="noopener noreferrer"
-          className="absolute bottom-2 right-4 text-[10px] text-white/20 font-mono hover:text-white/50 transition-colors z-0"
-        >
-          Weather data by Open-Meteo
-        </a>
-      )}
     </div>
   );
 };
