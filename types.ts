@@ -1,3 +1,9 @@
+export interface SubTask {
+  id: string;
+  title: string;
+  isCompleted: boolean;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -6,6 +12,11 @@ export interface Task {
   style: 'pop' | 'rock' | 'classical' | 'electronic' | 'jazz';
   isCompleted: boolean;
   lastTriggered?: string;
+  dueDate?: string; // "YYYY-MM-DD"
+  priority?: 'low' | 'medium' | 'high';
+  category?: string;
+  notes?: string;
+  subtasks?: SubTask[];
 }
 
 export interface AppState {
